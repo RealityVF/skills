@@ -41,7 +41,7 @@ curl -L -o source/source.tar.gz "https://arxiv.org/src/<paper_id>"
 > ├── source/             ← 原始源码（.tar.gz + 解压文件）
 > ├── chunks/             ← 翻译块（原始 + 翻译后）
 > ├── scripts/            ← 修复/验证脚本
-> └── build/              ← 编译中间文件（.log, .aux, .tex 等）
+> └── build/              ← 编译文件（.tex + .pdf + .log）
 > ```
 
 ### 步骤 3：解压源码
@@ -66,9 +66,9 @@ cd ..
 grep -rl "\\documentclass" source/*.tex
 ```
 
-### 步骤 5：分析 LaTeX 结构并拆分为块
+### 步骤 5：按 section 拆分为块
 
-按顶层 `\section` 边界拆分。将以下脚本保存为 `scripts/split_chunks.py`：
+将拆分脚本保存为 `scripts/split_chunks.py`（所有 Python 脚本必须先写入文件再执行，避免 PowerShell 转义问题）：
 
 ```python
 import re, os
@@ -109,58 +109,50 @@ python scripts/split_chunks.py
 
 ### 步骤 6：通过 Subagent 并行翻译各块
 
-为每个 chunk **同时启动一个通用 subagent**。翻译规则：
+为每个 chunk **同时启动一个通用 subagent**。所有 subagent 并发启动，无需等待。
 
-```
-你正在翻译一篇 LaTeX 学术论文的一个块。
-
-目标语言：<target_language>（默认：中文）
-
-⚠️ 核心规则：
-1. 绝对不要将任何中文字符（汉字、中文标点）放入 $...$ 或 $$...$$ 数学模式内部
-2. 绝对不要翻译数学环境内部的内容
-3. 绝对不要翻译 LaTeX 命令名称：保持 \command{...} 结构不变
-4. 绝对不要翻译：\cite{...}、\ref{...}、\label{...}、\eqref{...}
-5. 绝对不要翻译 verbatim、lstlisting、minted 环境中的内容
-6. 保持不变：\textbf、\textit、\emph、\underline 等格式化命令
-7. 翻译 \section{...}、\caption{...}、\footnote{...}、abstract 中的文本
-8. 保持不变：\author{...}、\affiliation{...}、\date{...}
-9. 保持图表排版命令不变
-10. 保持注释（% ...）不变
-11. 保持学术语气，保留专业术语（括号内附英文原文）
-12. 仅输出翻译后的 LaTeX——不要解释，不要用 markdown 代码块包裹
-```
-
-对每个 chunk 启动 subagent：
+#### Subagent 提示词模板
 
 ```
 读取文件 <ARXIV_DIR>/chunks/chunk_NN.tex
 
-[上述翻译规则]
+你正在翻译一篇 LaTeX 学术论文的一个块。目标语言：<target_language>（默认：中文）
+
+⚠️ 核心规则：
+1. 绝对不要将任何中文字符（汉字、中文标点）放入 $...$ 或 $$...$$ 数学模式内部
+   - 错误示例：$A \in \mathbb{Z}^{n\times m}$，其中 $m>n$  ← 中文在 $ 内
+   - 正确示例：$A \in \mathbb{Z}^{n\times m}$，其中 $m>n$  ← 中文在 $ 外
+   - \text{} 内部的中文允许：$\text{设 } x > 0$
+2. 绝对不要翻译数学环境内的内容（$...$、$$...$$、equation、align 等）
+3. 绝对不要翻译 LaTeX 命令名称（\command{...} 结构不变）
+4. 绝对不要翻译：\cite{...}、\ref{...}、\label{...}、\eqref{...}
+5. 绝对不要翻译 verbatim、lstlisting、minted 环境中的内容
+6. 保持不变：\textbf、\textit、\emph、\underline 等格式化命令
+7. 翻译以下命令中的文本：\section{...}、\subsection{...}、\caption{...}、
+   \footnote{...}、\begin{abstract}...\end{abstract}
+8. 保持不变：\author{...}、\affiliation{...}、\date{...}、\institute{...}
+9. 保持图表/算法排版命令不变
+10. 保持注释（% ...）不变
+11. 保持学术语气，保留专业术语（括号内附英文原文）
+12. 仅输出翻译后的 LaTeX——不要解释，不要用 markdown 代码块包裹
 
 按照以上规则翻译该块的内容。
-⚠️ 特别注意：翻译后的中文文本必须放在 $...$ 数学模式外面！
-
 将翻译后的输出写入 <ARXIV_DIR>/chunks/chunk_NN_translated.tex
-
-输出规则：
-- 仅写入纯 LaTeX——不要用代码块包裹，不要写任何说明文字
-- 保留原始文件的所有换行和缩进
-- 如果块内容很长，按逻辑分段翻译，但输出完整的翻译结果
+仅写入纯 LaTeX——不要用代码块包裹，不要写任何说明文字
 ```
 
-**所有 subagent 同时并发启动**。完成后验证每个 `chunk_NN_translated.tex` 非空。
+**完成后验证：** 检查每个 `chunk_NN_translated.tex` 存在且非空。如有失败，单独重试该 chunk。
 
 ### 步骤 7：合并翻译后的块
 
-将以下脚本保存为 `scripts/merge_chunks.py`：
+将合并脚本保存为 `scripts/merge_chunks.py`：
 
 ```python
 import os, glob
 
 CHUNKS_DIR = "chunks"
 BUILD_DIR = "build"
-OUTPUT_TEX = f"{BUILD_DIR}/<main_name>_zh.tex"
+OUTPUT_TEX = f"{BUILD_DIR}/<main_name>_zh.tex"  # 例如 build/sis_zh.tex
 
 with open(os.path.join(CHUNKS_DIR, "preamble.tex"), "r", encoding="utf-8") as f:
     preamble = f.read()
@@ -178,7 +170,7 @@ for chunk_path in translated_chunks:
 
 full_document = preamble + "\n" + "\n".join(body_parts) + "\n"
 
-# 添加中文支持
+# 添加中文支持（在 \documentclass 之后插入）
 if "ctex" not in full_document:
     for docclass in ["{amsart}", "{article}", "{report}", "{book}"]:
         idx = full_document.find(docclass)
@@ -204,12 +196,10 @@ python scripts/merge_chunks.py
 
 ### 步骤 8：验证输出
 
-将以下脚本保存为 `scripts/validate.py` 并执行：
+将验证脚本保存为 `scripts/validate.py` 并执行：
 
 ```python
-import re
-
-TEX_FILE = "build/<main_name>_zh.tex"
+TEX_FILE = "build/<main_name>_zh.tex"  # 例如 build/sis_zh.tex
 
 def is_cjk(c):
     cp = ord(c)
@@ -221,22 +211,58 @@ with open(TEX_FILE, "r", encoding="utf-8") as f:
 issues = []
 for lineno, line in enumerate(lines, 1):
     in_math = False
-    for ch in line:
+    brace_depth = 0  # 追踪 \text{...} 嵌套
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        # 跳过转义美元符 \$
+        if ch == '\\' and i + 1 < len(line) and line[i + 1] == '$':
+            i += 2
+            continue
+        # 检测 \text{ 开始（仅在数学模式内）
+        if in_math and line[i:i + 6] == '\\text{':
+            brace_depth += 1
+            i += 6
+            continue
+        # 追踪 \text{...} 的闭合括号
+        if in_math and brace_depth > 0:
+            if ch == '}':
+                brace_depth -= 1
+            i += 1
+            continue
         if ch == '$':
+            if i + 1 < len(line) and line[i + 1] == '$':
+                in_math = not in_math
+                i += 2
+                continue
             in_math = not in_math
-        elif in_math and is_cjk(ch):
-            issues.append(f"行 {lineno}: 数学模式内发现中文字符 '{ch}'")
+            i += 1
+            continue
+        if in_math and brace_depth == 0 and is_cjk(ch):
+            context = line[max(0, i - 15):i + 15].strip()
+            issues.append(f"Line {lineno}: CJK '{ch}' in math: ...{context}...")
             break
+        i += 1
 
 if issues:
-    print(f"⚠️ 发现 {len(issues)} 个问题：")
+    print(f"[WARN] Found {len(issues)} issues:")
     for issue in issues:
         print(f"  {issue}")
 else:
-    print("✅ 验证通过")
+    print("[OK] No CJK characters found inside math mode")
 ```
 
-如果发现问题，直接编辑 `build/<main_name>_zh.tex` 将中文字符移到 `$...$` 外面。
+```bash
+python scripts/validate.py
+```
+
+**如果发现问题**，直接编辑 `build/<main_name>_zh.tex`，将中文字符移到 `$...$` 外面。常见问题模式：
+
+| 问题模式 | 修复方法 |
+|----------|---------|
+| `$math$ $中文$`（碎片） | 合并为 `$math$ 中文` |
+| `$math$，中文`（中文逗号在 `$` 内） | 将逗号移到 `$` 外 |
+| `\text{中文}` 在 `$$...$$` 内 | 合法，验证脚本会跳过 |
 
 ### 步骤 9：通过 Docker 编译为 PDF
 
@@ -280,13 +306,11 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 
 #### 9.4：处理编译错误
 
-检查 `build/*.log`：
-
 | 错误 | 修复 |
 |------|-----|
 | `Missing character in font` | 中文字符在 `$...$` 内——运行 validate.py 检测并修复 |
 | `! Undefined control sequence` | LaTeX 命令被破坏——检查报错行 |
-| `! Missing $ inserted` | 数学定界符不配对 |
+| `! Missing $ inserted` | 数学定界符不配对——检查 `$`、`$$` 配对 |
 | `! Font ... not found` | 确保已添加 ctex + setCJKmainfont |
 | `! File xxx not found` | 确保源文件在 source/ 中 |
 
@@ -295,12 +319,29 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 1. 根目录下的 `.pdf` 文件路径
 2. 汇总翻译内容（节数、页数等）
 
-## 使用技巧
+## 经验总结
 
-- **脚本文件化**：所有 Python 脚本先写入 `.py` 文件再执行，避免 PowerShell heredoc 转义问题
-- **中文字体**：`LXGW WenKai GB Lite`（霞鹜文楷）在 texlive Docker 镜像中可用
-- **编译策略**：`xelatex -interaction=nonstopmode` 强制继续编译
-- **两轮编译**：第一轮生成 PDF，第二轮解析交叉引用
+### 已遇到的问题及解决方案
+
+| # | 问题 | 原因 | 解决方案 |
+|---|------|------|---------|
+| 1 | **中文字符在 `$...$` 数学模式内** | subagent 翻译时将中文标点/汉字放入数学环境 | 验证脚本检测 + 手动修复碎片 |
+| 2 | **`\xleftarrow{\$}` 中的 `\$` 被误识别** | `\$` 是转义美元符，不是数学定界符 | 验证脚本跳过 `\$` |
+| 3 | **`\text{}` 内的中文被误报** | `\text{}` 内允许中文 | 验证脚本追踪 brace_depth 跳过 `\text{}` |
+| 4 | **修复脚本产生 `$中文$` 碎片** | 简单拆分策略将中文拆成独立 `$...$` | 合并脚本 + 手动修复残留碎片 |
+| 5 | **Fandol 字体缺少汉字** | 默认 Fandol 字符集不完整 | 改用 `LXGW WenKai GB Lite`（霞鹜文楷） |
+| 6 | **`latexmk` 因字体警告中断** | `latexmk` 将字体缺失视为错误 | 改用 `xelatex -interaction=nonstopmode` |
+| 7 | **PowerShell heredoc 转义失败** | PowerShell 不支持 `<<'EOF'` 语法 | 所有 Python 脚本先写 `.py` 文件再执行 |
+| 8 | **花括号不匹配** | subagent 意外添加/删除 `{}` | 合并后检查 |
+| 9 | **目录结构混乱** | 所有文件放在根目录 | 按 `source/`、`chunks/`、`scripts/`、`build/` 分类 |
+
+### 关键最佳实践
+
+1. **脚本文件化**：所有 Python 脚本（拆分、合并、验证、修复）都先写入 `.py` 文件再执行
+2. **挂载 `build/` 目录**：Docker 只挂载 `build/`，保持容器工作目录干净
+3. **编译后复制 PDF**：`build/*.pdf` → 根目录，根目录只保留最终 PDF
+4. **验证脚本智能化**：跳过 `\$` 和 `\text{}` 内的中文，减少误报
+5. **两轮编译**：第一轮生成 PDF，第二轮解析交叉引用和目录
 
 ## 错误处理
 
