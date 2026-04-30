@@ -15,23 +15,23 @@ description: Downloads arXiv papers, extracts LaTeX source, and translates the f
 
 ### 步骤 2：下载 LaTeX 源码
 
-在当前工作目录下创建 `arXiv_<paper_id>` 文件夹及子目录：
+在当前工作目录下创建 `arXiv_<paper_id>` 文件夹及子目录（PowerShell 需要逐个创建）：
 
-```bash
-# 创建工作目录结构
-mkdir -p ./arXiv_<paper_id>/source
-mkdir -p ./arXiv_<paper_id>/chunks
-mkdir -p ./arXiv_<paper_id>/scripts
-mkdir -p ./arXiv_<paper_id>/build
-cd ./arXiv_<paper_id>
+```powershell
+# PowerShell: 逐个创建目录（不支持 mkdir -p 多参数）
+mkdir arXiv_<paper_id>\source
+mkdir arXiv_<paper_id>\chunks
+mkdir arXiv_<paper_id>\scripts
+mkdir arXiv_<paper_id>\build
 
 # 下载到 source/
-curl -L -o source/source.tar.gz "https://arxiv.org/e-print/<paper_id>"
+cd arXiv_<paper_id>
+curl -L -o source\source.tar.gz "https://arxiv.org/e-print/<paper_id>"
 ```
 
 如果下载失败，尝试备选地址：
-```bash
-curl -L -o source/source.tar.gz "https://arxiv.org/src/<paper_id>"
+```powershell
+curl -L -o source\source.tar.gz "https://arxiv.org/src/<paper_id>"
 ```
 
 > **目录约定：**
@@ -46,15 +46,15 @@ curl -L -o source/source.tar.gz "https://arxiv.org/src/<paper_id>"
 
 ### 步骤 3：解压源码
 
-```bash
-cd source
+```powershell
+cd arXiv_<paper_id>\source
 tar -xzf source.tar.gz
 cd ..
-ls source/
+ls source\
 ```
 
 如果不是 tar.gz 格式：
-```bash
+```powershell
 cd source
 gunzip source.tar.gz
 cd ..
@@ -62,8 +62,8 @@ cd ..
 
 ### 步骤 4：定位主 .tex 文件
 
-```bash
-grep -rl "\\documentclass" source/*.tex
+```powershell
+Select-String -Path "source\*.tex" -Pattern "\\documentclass"
 ```
 
 ### 步骤 5：按 section 拆分为块
@@ -103,8 +103,9 @@ for i, chunk in enumerate(chunks, 1):
 print(f"总块数: {len(chunks)}")
 ```
 
-```bash
-python scripts/split_chunks.py
+```powershell
+cd arXiv_<paper_id>
+python scripts\split_chunks.py
 ```
 
 ### 步骤 6：通过 Subagent 并行翻译各块
@@ -123,18 +124,21 @@ python scripts/split_chunks.py
    - 错误示例：$A \in \mathbb{Z}^{n\times m}$，其中 $m>n$  ← 中文在 $ 内
    - 正确示例：$A \in \mathbb{Z}^{n\times m}$，其中 $m>n$  ← 中文在 $ 外
    - \text{} 内部的中文允许：$\text{设 } x > 0$
-2. 绝对不要翻译数学环境内的内容（$...$、$$...$$、equation、align 等）
+2. 绝对不要翻译数学环境内的内容（$...$、$$...$$、equation、align、\[...\] 等）
 3. 绝对不要翻译 LaTeX 命令名称（\command{...} 结构不变）
 4. 绝对不要翻译：\cite{...}、\ref{...}、\label{...}、\eqref{...}
-5. 绝对不要翻译 verbatim、lstlisting、minted 环境中的内容
+5. 绝对不要翻译 verbatim、lstlisting、minted、algorithmic 环境中的内容
 6. 保持不变：\textbf、\textit、\emph、\underline 等格式化命令
 7. 翻译以下命令中的文本：\section{...}、\subsection{...}、\caption{...}、
    \footnote{...}、\begin{abstract}...\end{abstract}
 8. 保持不变：\author{...}、\affiliation{...}、\date{...}、\institute{...}
-9. 保持图表/算法排版命令不变
+9. 保持图表/算法排版命令不变（\begin{figure}、\begin{table}、\begin{algorithm} 等）
 10. 保持注释（% ...）不变
 11. 保持学术语气，保留专业术语（括号内附英文原文）
 12. 仅输出翻译后的 LaTeX——不要解释，不要用 markdown 代码块包裹
+13. ⚠️ 保持花括号 {} 的配对平衡——不要添加或删除任何 { 或 }
+14. ⚠️ 保持数学定界符 $ 和 $$ 的配对平衡——不要添加或删除任何 $ 或 $$
+15. ⚠️ 如果原文中 $...$ 跨越了换行，翻译后必须在同一行内保持 $...$ 完整
 
 按照以上规则翻译该块的内容。
 将翻译后的输出写入 <ARXIV_DIR>/chunks/chunk_NN_translated.tex
@@ -142,6 +146,25 @@ python scripts/split_chunks.py
 ```
 
 **完成后验证：** 检查每个 `chunk_NN_translated.tex` 存在且非空。如有失败，单独重试该 chunk。
+
+**翻译后预检（关键）：** 在合并之前，对每个翻译后的 chunk 运行快速花括号平衡检查：
+
+```python
+# scripts/check_braces.py
+import os, glob
+
+CHUNKS_DIR = "chunks"
+for f in sorted(glob.glob(f"{CHUNKS_DIR}/chunk_*_translated.tex")):
+    with open(f, "r", encoding="utf-8") as fh:
+        content = fh.read()
+    opens = content.count('{')
+    closes = content.count('}')
+    dollars = content.count('$')
+    status = "OK" if opens == closes and dollars % 2 == 0 else "FAIL"
+    print(f"{os.path.basename(f)}: {status} ({{={opens}, }}={closes}, $={dollars})")
+```
+
+如果任何 chunk 检查失败，重新翻译该 chunk。
 
 ### 步骤 7：合并翻译后的块
 
@@ -190,16 +213,44 @@ with open(OUTPUT_TEX, "w", encoding="utf-8") as f:
 print(f"输出: {OUTPUT_TEX} ({len(full_document)} 字符)")
 ```
 
-```bash
-python scripts/merge_chunks.py
+```powershell
+python scripts\merge_chunks.py
 ```
 
 ### 步骤 8：验证输出
 
+#### 8.1 花括号/美元符平衡检查
+
+将检查脚本保存为 `scripts/check_balance.py` 并执行：
+
+```python
+import os
+
+TEX_FILE = "build/<main_name>_zh.tex"  # 例如 build/sis_zh.tex
+
+with open(TEX_FILE, "r", encoding="utf-8") as f:
+    content = f.read()
+
+# Skip escaped \$ when counting dollars
+clean = content.replace('\\$', '')
+opens = clean.count('{')
+closes = clean.count('}')
+dollars = clean.count('$')
+
+print(f"Braces: {{ = {opens}, }} = {closes}, balanced = {opens == closes}")
+print(f"Dollars: {dollars}, even = {dollars % 2 == 0}")
+if opens != closes:
+    print(f"[WARN] Brace mismatch: difference = {opens - closes}")
+if dollars % 2 != 0:
+    print(f"[WARN] Odd number of $ signs: {dollars}")
+```
+
+#### 8.2 数学模式内中文检查
+
 将验证脚本保存为 `scripts/validate.py` 并执行：
 
 ```python
-TEX_FILE = "build/<main_name>_zh.tex"  # 例如 build/sis_zh.tex
+TEX_FILE = "build/<main_name>_zh.tex"
 
 def is_cjk(c):
     cp = ord(c)
@@ -209,22 +260,22 @@ with open(TEX_FILE, "r", encoding="utf-8") as f:
     lines = f.readlines()
 
 issues = []
+in_display_math = False
 for lineno, line in enumerate(lines, 1):
-    in_math = False
-    brace_depth = 0  # 追踪 \text{...} 嵌套
+    in_math = in_display_math
+    brace_depth = 0
     i = 0
     while i < len(line):
         ch = line[i]
-        # 跳过转义美元符 \$
+        # Skip escaped dollar sign \$
         if ch == '\\' and i + 1 < len(line) and line[i + 1] == '$':
             i += 2
             continue
-        # 检测 \text{ 开始（仅在数学模式内）
+        # Track \text{...} nesting
         if in_math and line[i:i + 6] == '\\text{':
             brace_depth += 1
             i += 6
             continue
-        # 追踪 \text{...} 的闭合括号
         if in_math and brace_depth > 0:
             if ch == '}':
                 brace_depth -= 1
@@ -233,6 +284,7 @@ for lineno, line in enumerate(lines, 1):
         if ch == '$':
             if i + 1 < len(line) and line[i + 1] == '$':
                 in_math = not in_math
+                in_display_math = not in_display_math
                 i += 2
                 continue
             in_math = not in_math
@@ -252,36 +304,38 @@ else:
     print("[OK] No CJK characters found inside math mode")
 ```
 
-```bash
-python scripts/validate.py
+```powershell
+python scripts\check_balance.py
+python scripts\validate.py
 ```
 
-**如果发现问题**，直接编辑 `build/<main_name>_zh.tex`，将中文字符移到 `$...$` 外面。常见问题模式：
+**如果发现问题**，直接编辑 `build/<main_name>_zh.tex`。常见问题模式：
 
 | 问题模式 | 修复方法 |
 |----------|---------|
 | `$math$ $中文$`（碎片） | 合并为 `$math$ 中文` |
 | `$math$，中文`（中文逗号在 `$` 内） | 将逗号移到 `$` 外 |
 | `\text{中文}` 在 `$$...$$` 内 | 合法，验证脚本会跳过 |
+| `$...` 跨行被切断 | 合并为一行 |
+| `D_{\mathcal{L}+{\bf y}},\sigma}` 括号不匹配 | 检查原始源码的括号结构 |
 
 ### 步骤 9：通过 Docker 编译为 PDF
 
 #### 9.1：检查 Docker
 
-```bash
+```powershell
 docker --version
 ```
 
 #### 9.2：拉取镜像
 
-```bash
+```powershell
 docker pull texlive/texlive:latest
 ```
 
 #### 9.3：编译（挂载 build/ 目录）
 
-```bash
-# Windows PowerShell
+```powershell
 $BUILD_DIR = "C:\Users\user\papers\arXiv_<paper_id>\build"
 
 # 第一轮编译
@@ -311,8 +365,11 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | `Missing character in font` | 中文字符在 `$...$` 内——运行 validate.py 检测并修复 |
 | `! Undefined control sequence` | LaTeX 命令被破坏——检查报错行 |
 | `! Missing $ inserted` | 数学定界符不配对——检查 `$`、`$$` 配对 |
+| `! Extra }, or forgotten $` | 花括号不配对——用 check_balance.py 定位 |
 | `! Font ... not found` | 确保已添加 ctex + setCJKmainfont |
 | `! File xxx not found` | 确保源文件在 source/ 中 |
+| `Display math should end with $$` | 某行以 `$$` 开头但以 `$` 结尾 |
+| `\textfont 6 is undefined` | CJK 字体在数学模式中的已知警告，通常不影响输出 |
 
 ### 步骤 10：交付结果
 
@@ -326,14 +383,20 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | # | 问题 | 原因 | 解决方案 |
 |---|------|------|---------|
 | 1 | **中文字符在 `$...$` 数学模式内** | subagent 翻译时将中文标点/汉字放入数学环境 | 验证脚本检测 + 手动修复碎片 |
-| 2 | **`\xleftarrow{\$}` 中的 `\$` 被误识别** | `\$` 是转义美元符，不是数学定界符 | 验证脚本跳过 `\$` |
+| 2 | **`\xleftarrow{\$}` 中的 `\$` 被误识别** | `\$` 是转义美元符，不是数学定界符 | 验证脚本跳过 `\$`；编译器的 `\$` 警告通常不影响输出 |
 | 3 | **`\text{}` 内的中文被误报** | `\text{}` 内允许中文 | 验证脚本追踪 brace_depth 跳过 `\text{}` |
 | 4 | **修复脚本产生 `$中文$` 碎片** | 简单拆分策略将中文拆成独立 `$...$` | 合并脚本 + 手动修复残留碎片 |
 | 5 | **Fandol 字体缺少汉字** | 默认 Fandol 字符集不完整 | 改用 `LXGW WenKai GB Lite`（霞鹜文楷） |
 | 6 | **`latexmk` 因字体警告中断** | `latexmk` 将字体缺失视为错误 | 改用 `xelatex -interaction=nonstopmode` |
 | 7 | **PowerShell heredoc 转义失败** | PowerShell 不支持 `<<'EOF'` 语法 | 所有 Python 脚本先写 `.py` 文件再执行 |
-| 8 | **花括号不匹配** | subagent 意外添加/删除 `{}` | 合并后检查 |
+| 8 | **花括号不匹配** | subagent 意外添加/删除 `{}` | 合并后检查 + check_balance.py |
 | 9 | **目录结构混乱** | 所有文件放在根目录 | 按 `source/`、`chunks/`、`scripts/`、`build/` 分类 |
+| 10 | **`$...$` 表达式被换行切断** | subagent 输出时在 `$...$` 内部插入换行 | 合并后检查并修复为单行 |
+| 11 | **`$$` display math 未正确闭合** | subagent 将 `$$...$$` 输出为 `$$...$` | 编译后会报错 `Display math should end with $$`，检查并修复 |
+| 12 | **下标括号丢失（如 `D_{\mathcal{L}+{\bf y}},\sigma}`）** | subagent 丢失外层 `{}`，导致括号不匹配 | 与原始源码对比修复；check_balance.py 可检测 |
+| 13 | **PowerShell 中 `$` 变量与 LaTeX `$` 冲突** | PowerShell 将 `$BUILD_DIR` 等变量展开 | 使用 `${BUILD_DIR}` 语法；Python 脚本中用 `chr(36)` 代替 `$` 字面量 |
+| 14 | **`mkdir -p` 在 PowerShell 中不支持多参数** | PowerShell 的 `mkdir` 行为不同 | 逐个创建目录 |
+| 15 | **验证脚本跨行 display math 状态丢失** | `$$` 可能跨行，导致后续行 math 状态错误 | validate.py 已修复：用 `in_display_math` 变量追踪跨行状态 |
 
 ### 关键最佳实践
 
@@ -342,6 +405,10 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 3. **编译后复制 PDF**：`build/*.pdf` → 根目录，根目录只保留最终 PDF
 4. **验证脚本智能化**：跳过 `\$` 和 `\text{}` 内的中文，减少误报
 5. **两轮编译**：第一轮生成 PDF，第二轮解析交叉引用和目录
+6. **翻译后预检**：合并前对每个 chunk 做花括号/美元符平衡检查
+7. **编译错误定位**：用 `-file-line-error` 获取精确行号，用 Python 脚本按行号修复
+8. **PowerShell 转义规则**：避免在 bash 命令中嵌入 Python 代码；始终写 `.py` 文件再执行
+9. **与原始源码对比**：遇到括号不匹配时，先查原始源码确认正确结构再修复
 
 ## 错误处理
 
@@ -352,7 +419,10 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | 多个 .tex 文件 | 找包含 `\documentclass` 的最大文件 |
 | `Missing character in font` | 中文字符在 `$...$` 内——运行 validate.py |
 | `! Font ... not found` | 确保已添加 ctex + setCJKmainfont |
+| `! Extra }, or forgotten $` | 花括号不配对——运行 check_balance.py |
 | 编译中断 | 使用 `-interaction=nonstopmode` 强制继续 |
 | Docker 不可用 | 安装 Docker Desktop |
 | 镜像拉取失败 | 检查网络，手动 pull |
 | 图片/文件缺失 | 确保所有源文件在 `source/` 中 |
+| subagent 翻译失败 | 单独重试该 chunk，检查文件是否非空 |
+| 花括号/美元符不平衡 | 运行 check_balance.py 定位，与原始源码对比修复 |
