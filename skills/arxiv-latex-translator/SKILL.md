@@ -154,6 +154,8 @@ python scripts\split_chunks.py
 17. **\bf 系列命令必须保持花括号**：`\bf x` 必须写成 `{\bf x}`，`\bf y` 必须写成 `{\bf y}`，
     `\bf 0` 必须写成 `{\bf 0}`，`\bf a` 必须写成 `{\bf a}`，等等
 18. **逐行翻译策略**：尽量保持与原文相同的行结构，不要合并或拆分行
+19. **绝对不要修改 LaTeX 环境名称**——\begin{proposition} 不能改为 \begin{prop}，\begin{theorem} 不能改为 \begin{thm}，\begin{definition} 不能改为 \begin{defn}，等等。环境名称必须与原文完全一致
+20. **绝对不要修改 LaTeX 命令的缩写形式**——如果原文使用 \begin{proposition}，翻译后也必须是 \begin{proposition}，不要"优化"为更短的名称
 
 按照以上规则翻译该块的内容。
 将翻译后的输出写入 <ARXIV_DIR>/chunks/chunk_NN_translated.tex
@@ -254,6 +256,24 @@ for letter in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789':
 # 2. 修复 \bf x) -> {\bf x}) 等带标点的情况
 for letter in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789':
     content = re.sub(rf'(?<!{{)\\bf {letter}([,;)])', rf'{{\\bf {letter}}}\1', content)
+
+# 3. 修复被错误缩写的环境名称（\begin{prop} -> \begin{proposition} 等）
+ENV_FIXES = {
+    r'\begin{prop}': r'\begin{proposition}',
+    r'\end{prop}': r'\end{proposition}',
+    r'\begin{thm}': r'\begin{theorem}',
+    r'\end{thm}': r'\end{theorem}',
+    r'\begin{lem}': r'\begin{lemma}',
+    r'\end{lem}': r'\end{lemma}',
+    r'\begin{cor}': r'\begin{corollary}',
+    r'\end{cor}': r'\end{corollary}',
+    r'\begin{defn}': r'\begin{definition}',
+    r'\end{defn}': r'\end{definition}',
+    r'\begin{rem}': r'\begin{remark}',
+    r'\end{rem}': r'\end{remark}',
+}
+for old, new in ENV_FIXES.items():
+    content = content.replace(old, new)
 
 with open(TEX_FILE, "w", encoding="utf-8") as f:
     f.write(content)
@@ -387,18 +407,18 @@ docker pull texlive/texlive:latest
 ```powershell
 $BUILD_DIR = "C:\Users\user\papers\arXiv_<paper_id>\build"
 
-# 两次编译合并为一次 Docker 运行（第一轮生成 PDF，第二轮解析交叉引用）
+# 三次编译合并为一次 Docker 运行（第一轮生成 PDF，第二轮解析交叉引用，第三轮确保稳定）
 docker run --rm `
   -v "${BUILD_DIR}:/workspace" `
   -w /workspace `
   texlive/texlive:latest `
-  bash -c "xelatex -interaction=nonstopmode -file-line-error <main_name>_zh.tex && xelatex -interaction=nonstopmode <main_name>_zh.tex"
+  bash -c "xelatex -interaction=nonstopmode -file-line-error <main_name>_zh.tex && xelatex -interaction=nonstopmode <main_name>_zh.tex && xelatex -interaction=nonstopmode <main_name>_zh.tex"
 
 # 将 PDF 复制到根目录
 Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<paper_id>\"
 ```
 
-> **注意：** 使用 `xelatex -interaction=nonstopmode` 而非 `latexmk`，避免字体警告导致编译中断。两次编译合并为一次运行可减少 Docker 启动开销。
+> **注意：** 使用 `xelatex -interaction=nonstopmode` 而非 `latexmk`，避免字体警告导致编译中断。三次编译合并为一次运行可减少 Docker 启动开销。如果第二次编译后仍有 "Label(s) may have changed" 警告，第三次编译可确保交叉引用完全解析。
 
 #### 9.4：处理编译错误
 
@@ -412,6 +432,9 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | `! File xxx not found` | 确保源文件在 source/ 中 |
 | `Display math should end with $$` | 某行以 `$$` 开头但以 `$` 结尾 |
 | `\textfont 6 is undefined` | CJK 字体在数学模式中的已知警告，通常不影响输出 |
+| `Environment prop undefined` | 翻译器将 `\begin{proposition}` 错误缩写为 `\begin{prop}`——运行 post_merge_fix.py 修复环境名称 |
+| `Label(s) may have changed` | 交叉引用未完全解析——增加 xelatex 编译次数至 3 次 |
+| `Missing character in font [lmroman]` | 中文字符渲染到非 CJK 字体——检查 ctex 配置，确保 `\setCJKmainfont` 正确 |
 
 ### 步骤 10：交付结果
 
@@ -446,6 +469,9 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | 20 | **`\underset` 内部中文在 `$` 内** | `\underset{\rm{...}}` 中的中文被放入数学模式 | 提示词中明确要求 `\underset` 中文本用 `\text{}` 包裹或放在 `$` 外 |
 | 21 | **跨行 `$...$` 修复引入额外 `}`** | 手动合并跨行数学表达式时，原行的 `}` 残留产生不合并修复前先删除原行的残留 `}` |
 | 22 | **算法环境格式被意外修改** | subagent 可能修改 `\begin{algorithm}...\end{algorithm}` 的结构 | 在提示词中明确要求仅翻译内容，保持算法环境格式不变；检查 `\REQUIRE`、`\ENSURE`、`\STATE` 等命令后的文本 |
+| 23 | **环境名称被错误缩写（`\begin{prop}`）** | subagent 将 `\begin{proposition}` 缩写为 `\begin{prop}`，导致编译报错 `Environment prop undefined` | 在提示词中明确要求不修改环境名称；post_merge_fix.py 添加环境名称修复正则 |
+| 24 | **交叉引用未完全解析** | 只运行了 2 次 xelatex，某些引用需要第 3 次编译 | 将编译次数从 2 次增加到 3 次 |
+| 25 | **中文字符渲染到 lmroman 字体** | ctex 字体配置未完全覆盖所有上下文 | 确保 `\setCJKmainfont` 正确；部分场景（如 abstract）可能需要额外字体配置 |
 
 ### 关键最佳实践
 
@@ -453,7 +479,7 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 2. **挂载 `build/` 目录**：Docker 只挂载 `build/`，保持容器工作目录干净
 3. **编译后复制 PDF**：`build/*.pdf` → 根目录，根目录只保留最终 PDF
 4. **验证脚本智能化**：跳过 `\$` 和 `\text{}` 内的中文，减少误报
-5. **两轮编译合并**：第一轮生成 PDF，第二轮解析交叉引用和目录，合并为一次 Docker 运行减少开销
+5. **三轮编译合并**：第一轮生成 PDF，第二轮解析交叉引用和目录，第三轮确保稳定，合并为一次 Docker 运行减少开销
 6. **翻译后预检**：合并前对每个 chunk 做花括号/美元符平衡检查
 7. **编译错误定位**：用 `-file-line-error` 获取精确行号，用 Python 脚本按行号修复
 8. **PowerShell 转义规则**：避免在 bash 命令中嵌入 Python 代码；始终写 `.py` 文件再执行
@@ -461,6 +487,7 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 10. **合并后统一修复**：chunk 级别的花括号差异可能在合并后抵消，优先在合并后的完整文件上修复
 11. **`\bf` 系列命令批量修复**：合并后用正则批量修复所有 `\bf x` → `{\bf x}` 模式
 12. **重试仍不平衡时的策略**：若同一 chunk 重试 2 次仍不平衡，直接在合并后的文件上用 Python 脚本统一修复，避免无限重试
+13. **环境名称不可修改**：`\begin{proposition}` 不能改为 `\begin{prop}`，提示词中必须明确强调；post_merge_fix.py 提供兜底修复
 
 ## 错误处理
 
@@ -483,3 +510,6 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | 翻译后行数变化 | 不依赖逐行对比，改为对比总数和关键结构；在合并后统一修复 |
 | chunk 重试 2 次仍不平衡 | 放弃重试，在合并后的完整文件上用 Python 脚本统一修复 |
 | 算法环境格式被修改 | 检查 `\begin{algorithm}...\end{algorithm}` 和 `\begin{algorithmic}...\end{algorithmic}` 是否完整；与原始源码对比修复 |
+| `Environment xxx undefined` | 翻译器将环境名称错误缩写（如 `\begin{prop}`）——运行 post_merge_fix.py 修复，或手动还原为原始环境名 |
+| 交叉引用未解析 | 增加 xelatex 编译次数至 3 次；检查 `.aux` 文件是否正确生成 |
+| 中文字符渲染到 lmroman | ctex 字体配置问题——确保 `\setCJKmainfont` 正确；检查是否有字体 fallback 配置 |
