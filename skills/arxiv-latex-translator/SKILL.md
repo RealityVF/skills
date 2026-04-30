@@ -185,6 +185,37 @@ for f in sorted(glob.glob(f"{CHUNKS_DIR}/chunk_*_translated.tex")):
 
 如果任何 chunk 检查失败，重新翻译该 chunk。
 
+### 步骤 6.5：准备编译环境
+
+在合并之前，将 source 目录中编译所需的辅助文件复制到 build 目录：
+
+```powershell
+# 创建 build 目录（如果不存在）
+mkdir arXiv_<paper_id>\build -ErrorAction SilentlyContinue
+
+# 复制所有编译所需的辅助文件
+# 1. 自定义样式文件（.sty）
+Copy-Item -Force "arXiv_<paper_id>\source\*.sty" "arXiv_<paper_id>\build\"
+
+# 2. 参考文献文件（.bib）
+Copy-Item -Force "arXiv_<paper_id>\source\*.bib" "arXiv_<paper_id>\build\"
+
+# 3. 图片文件（如果有）
+Copy-Item -Force "arXiv_<paper_id>\source\*.png" "arXiv_<paper_id>\build\" -ErrorAction SilentlyContinue
+Copy-Item -Force "arXiv_<paper_id>\source\*.jpg" "arXiv_<paper_id>\build\" -ErrorAction SilentlyContinue
+Copy-Item -Force "arXiv_<paper_id>\source\*.pdf" "arXiv_<paper_id>\build\" -ErrorAction SilentlyContinue
+Copy-Item -Force "arXiv_<paper_id>\source\*.eps" "arXiv_<paper_id>\build\" -ErrorAction SilentlyContinue
+
+# 4. 其他可能需要的文件（.bst, .cls 等）
+Copy-Item -Force "arXiv_<paper_id>\source\*.bst" "arXiv_<paper_id>\build\" -ErrorAction SilentlyContinue
+Copy-Item -Force "arXiv_<paper_id>\source\*.cls" "arXiv_<paper_id>\build\" -ErrorAction SilentlyContinue
+
+# 列出 build 目录内容确认
+ls arXiv_<paper_id>\build\
+```
+
+> **为什么提前复制：** 避免编译时出现 `! LaTeX Error: File xxx not found` 错误。所有编译依赖都应放在 `build/` 目录中。
+
 ### 步骤 7：合并翻译后的块
 
 将合并脚本保存为 `scripts/merge_chunks.py`：
@@ -403,25 +434,45 @@ docker --version
 docker pull texlive/texlive:latest
 ```
 
-#### 9.3：编译（挂载 build/ 目录）
+#### 9.3：确认编译环境
+
+确认 `build/` 目录包含所有编译所需的文件（步骤 6.5 已复制）：
+
+```powershell
+# 检查 build 目录内容
+ls arXiv_<paper_id>\build\
+
+# 确认以下文件存在：
+# - *.tex（翻译后的主文件）
+# - *.sty（自定义样式文件）
+# - *.bib（参考文献文件）
+# - *.bst（参考文献样式，如果有）
+# - 图片文件（如果有）
+```
+
+#### 9.4：编译（挂载 build/ 目录）
 
 ```powershell
 $BUILD_DIR = "C:\Users\user\papers\arXiv_<paper_id>\build"
 
-# 三次编译合并为一次 Docker 运行（第一轮生成 PDF，第二轮解析交叉引用，第三轮确保稳定）
+# 如果有参考文献，使用 BibTeX 处理：
+# xelatex -> bibtex -> xelatex -> xelatex
 docker run --rm `
   -v "${BUILD_DIR}:/workspace" `
   -w /workspace `
   texlive/texlive:latest `
-  bash -c "xelatex -interaction=nonstopmode -file-line-error <main_name>_zh.tex && xelatex -interaction=nonstopmode <main_name>_zh.tex && xelatex -interaction=nonstopmode <main_name>_zh.tex"
+  bash -c "xelatex -interaction=nonstopmode <main_name>_zh.tex && bibtex <main_name>_zh && xelatex -interaction=nonstopmode <main_name>_zh.tex && xelatex -interaction=nonstopmode <main_name>_zh.tex"
 
 # 将 PDF 复制到根目录
 Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<paper_id>\"
 ```
 
-> **注意：** 使用 `xelatex -interaction=nonstopmode` 而非 `latexmk`，避免字体警告导致编译中断。三次编译合并为一次运行可减少 Docker 启动开销。如果第二次编译后仍有 "Label(s) may have changed" 警告，第三次编译可确保交叉引用完全解析。
+> **注意：**
+> - 使用 `xelatex -interaction=nonstopmode` 而非 `latexmk`，避免字体警告导致编译中断
+> - 如果论文有参考文献（`ref.bib`），必须运行 `bibtex` 处理，否则参考文献会缺失
+> - 如果没有参考文献，可以省略 `bibtex` 步骤，使用三次 `xelatex` 编译
 
-#### 9.4：处理编译错误
+#### 9.5：处理编译错误
 
 | 错误 | 修复 |
 |------|-----|
@@ -473,6 +524,11 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | 23 | **环境名称被错误缩写（`\begin{prop}`）** | subagent 将 `\begin{proposition}` 缩写为 `\begin{prop}`，导致编译报错 `Environment prop undefined` | 在提示词中明确要求不修改环境名称；post_merge_fix.py 添加环境名称修复正则 |
 | 24 | **交叉引用未完全解析** | 只运行了 2 次 xelatex，某些引用需要第 3 次编译 | 将编译次数从 2 次增加到 3 次 |
 | 25 | **中文字符渲染到 lmroman 字体** | ctex 字体配置未完全覆盖所有上下文 | 确保 `\setCJKmainfont` 正确；部分场景（如 abstract）可能需要额外字体配置 |
+| 26 | **`\pdfoutput=1` 导致 XeTeX 编译失败** | `\pdfoutput` 是 pdfTeX 专用命令，XeTeX 不支持 | 在翻译后的 tex 文件中注释掉或删除 `\pdfoutput=1` |
+| 27 | **缺少自定义 `.sty` 文件** | 源码包含作者自定义的样式文件（如 `odonnell.sty`），编译时找不到 | 将 `source/` 目录中的 `.sty` 文件复制到 `build/` 目录 |
+| 28 | **chunk 翻译不完整导致花括号严重不平衡** | subagent 可能因文件过大而截断翻译，导致大量花括号丢失 | 检查翻译后文件大小是否与原始文件相当；若差异过大则重新翻译 |
+| 29 | **`\Cref{...}$中文` 中文字符被错误放入数学模式** | subagent 在 `\Cref` 命令后错误放置 `$`，导致后续中文被当作数学内容 | 手动修复：将 `$` 移到中文字符之后，如 `\Cref{...}中文` 而非 `\Cref{...}$中文$` |
+| 30 | **参考文献缺失** | 未将 `ref.bib` 复制到 build 目录，或未运行 BibTeX | 编译前将 `source/ref.bib` 复制到 `build/`；使用 `bibtex` 命令处理参考文献 |
 
 ### 关键最佳实践
 
@@ -489,6 +545,9 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 11. **`\bf` 系列命令批量修复**：合并后用正则批量修复所有 `\bf x` → `{\bf x}` 模式
 12. **重试仍不平衡时的策略**：若同一 chunk 重试 2 次仍不平衡，直接在合并后的文件上用 Python 脚本统一修复，避免无限重试
 13. **环境名称不可修改**：`\begin{proposition}` 不能改为 `\begin{prop}`，提示词中必须明确强调；post_merge_fix.py 提供兜底修复
+14. **编译前准备辅助文件**：将 `source/` 中的 `.sty` 和 `.bib` 文件复制到 `build/`，确保编译能找到所有依赖
+15. **参考文献处理**：如果有 `ref.bib`，必须在编译流程中加入 `bibtex` 步骤，否则参考文献会缺失
+16. **`\pdfoutput` 兼容性**：arXiv 源码可能包含 `\pdfoutput=1`，XeTeX 不支持——翻译后需注释掉
 
 ## 错误处理
 
@@ -514,3 +573,7 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | `Environment xxx undefined` | 翻译器将环境名称错误缩写（如 `\begin{prop}`）——运行 post_merge_fix.py 修复，或手动还原为原始环境名 |
 | 交叉引用未解析 | 增加 xelatex 编译次数至 3 次；检查 `.aux` 文件是否正确生成 |
 | 中文字符渲染到 lmroman | ctex 字体配置问题——确保 `\setCJKmainfont` 正确；检查是否有字体 fallback 配置 |
+| `! Undefined control sequence \pdfoutput` | `\pdfoutput` 是 pdfTeX 命令，XeTeX 不支持——注释掉或删除该行 |
+| `! LaTeX Error: File xxx.sty not found` | 源码包含自定义样式文件——将 `source/*.sty` 复制到 `build/` |
+| 参考文献显示为 `[?]` | 未运行 BibTeX——将 `ref.bib` 复制到 `build/` 并运行 `bibtex` |
+| chunk 翻译后文件过小 | subagent 翻译不完整——检查文件大小，必要时重新翻译 |
