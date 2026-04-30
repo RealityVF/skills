@@ -119,7 +119,7 @@ python scripts\split_chunks.py
 
 你正在翻译一篇 LaTeX 学术论文的一个块。目标语言：<target_language>（默认：中文）
 
-⚠️ 核心规则：
+核心规则：
 1. 绝对不要将任何中文字符（汉字、中文标点）放入 $...$ 或 $$...$$ 数学模式内部
    - 错误示例：$A \in \mathbb{Z}^{n\times m}$，其中 $m>n$  ← 中文在 $ 内
    - 正确示例：$A \in \mathbb{Z}^{n\times m}$，其中 $m>n$  ← 中文在 $ 外
@@ -141,7 +141,7 @@ python scripts\split_chunks.py
 11. 保持学术语气，保留专业术语（括号内附英文原文）
 12. 仅输出翻译后的 LaTeX——不要解释，不要用 markdown 代码块包裹
 
-⚠⚠⚠ 结构完整性要求（最高优先级）：
+结构完整性要求（最高优先级）：
 13. **严格保持花括号 {} 配对平衡**——不要添加或删除任何 { 或 }
     - 原文中 `{\bf x}` 必须保持为 `{\bf x}`，不要改为 `\bf x`
     - 原文中 `{{B}}` 必须保持为 `{{B}}`，不要改为 `{B}`
@@ -291,6 +291,7 @@ python scripts\post_merge_fix.py
 
 将检查脚本保存为 `scripts/check_balance.py` 并执行：
 
+```python
 import os
 
 TEX_FILE = "build/<main_name>_zh.tex"  # 例如 build/sis_zh.tex
