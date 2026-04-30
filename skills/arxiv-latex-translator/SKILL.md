@@ -128,11 +128,15 @@ python scripts\split_chunks.py
 3. 绝对不要翻译 LaTeX 命令名称（\command{...} 结构不变）
 4. 绝对不要翻译：\cite{...}、\ref{...}、\label{...}、\eqref{...}
 5. 绝对不要翻译 verbatim、lstlisting、minted、algorithmic 环境中的内容
+   - **算法环境**：仅翻译 \caption{...}、\REQUIRE、\ENSURE、\STATE 等命令后的文本，保持命令和格式不变
 6. 保持不变：\textbf、\textit、\emph、\underline 等格式化命令
 7. 翻译以下命令中的文本：\section{...}、\subsection{...}、\caption{...}、
    \footnote{...}、\begin{abstract}...\end{abstract}
 8. 保持不变：\author{...}、\affiliation{...}、\date{...}、\institute{...}
 9. 保持图表/算法排版命令不变（\begin{figure}、\begin{table}、\begin{algorithm} 等）
+   - **算法环境特殊要求**：\begin{algorithm}...\end{algorithm} 及 \begin{algorithmic}...\end{algorithmic} 的格式必须完全保持不变
+   - 仅翻译 \caption{...}、\REQUIRE、\ENSURE、\STATE 等命令后的文本内容
+   - 保持 \label{...}、\ref{...} 等引用命令不变
 10. 保持注释（% ...）不变
 11. 保持学术语气，保留专业术语（括号内附英文原文）
 12. 仅输出翻译后的 LaTeX——不要解释，不要用 markdown 代码块包裹
@@ -292,6 +296,8 @@ if dollars % 2 != 0:
 
 将验证脚本保存为 `scripts/validate.py` 并执行：
 
+> **注意：** 验证脚本可能会误报算法环境中的 `\REQUIRE`、`\ENSURE`、`\STATE` 等命令后的中文文本。这些是合法的翻译内容，可以忽略误报。
+
 ```python
 TEX_FILE = "build/<main_name>_zh.tex"
 
@@ -381,25 +387,18 @@ docker pull texlive/texlive:latest
 ```powershell
 $BUILD_DIR = "C:\Users\user\papers\arXiv_<paper_id>\build"
 
-# 第一轮编译
+# 两次编译合并为一次 Docker 运行（第一轮生成 PDF，第二轮解析交叉引用）
 docker run --rm `
   -v "${BUILD_DIR}:/workspace" `
   -w /workspace `
   texlive/texlive:latest `
-  xelatex -interaction=nonstopmode -file-line-error <main_name>_zh.tex
-
-# 第二轮编译（解析交叉引用）
-docker run --rm `
-  -v "${BUILD_DIR}:/workspace" `
-  -w /workspace `
-  texlive/texlive:latest `
-  xelatex -interaction=nonstopmode <main_name>_zh.tex
+  bash -c "xelatex -interaction=nonstopmode -file-line-error <main_name>_zh.tex && xelatex -interaction=nonstopmode <main_name>_zh.tex"
 
 # 将 PDF 复制到根目录
 Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<paper_id>\"
 ```
 
-> **注意：** 使用 `xelatex -interaction=nonstopmode` 而非 `latexmk`，避免字体警告导致编译中断。
+> **注意：** 使用 `xelatex -interaction=nonstopmode` 而非 `latexmk`，避免字体警告导致编译中断。两次编译合并为一次运行可减少 Docker 启动开销。
 
 #### 9.4：处理编译错误
 
@@ -446,6 +445,7 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | 19 | **`{{B}}` 双花括号被简化** | 翻译后 `{{B}}` 变成 `{B}`，丢失 1 对花括号 | 提示词中强调双花括号结构必须保持；合并后对比原始 preamble 修复 |
 | 20 | **`\underset` 内部中文在 `$` 内** | `\underset{\rm{...}}` 中的中文被放入数学模式 | 提示词中明确要求 `\underset` 中文本用 `\text{}` 包裹或放在 `$` 外 |
 | 21 | **跨行 `$...$` 修复引入额外 `}`** | 手动合并跨行数学表达式时，原行的 `}` 残留产生不合并修复前先删除原行的残留 `}` |
+| 22 | **算法环境格式被意外修改** | subagent 可能修改 `\begin{algorithm}...\end{algorithm}` 的结构 | 在提示词中明确要求仅翻译内容，保持算法环境格式不变；检查 `\REQUIRE`、`\ENSURE`、`\STATE` 等命令后的文本 |
 
 ### 关键最佳实践
 
@@ -453,7 +453,7 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 2. **挂载 `build/` 目录**：Docker 只挂载 `build/`，保持容器工作目录干净
 3. **编译后复制 PDF**：`build/*.pdf` → 根目录，根目录只保留最终 PDF
 4. **验证脚本智能化**：跳过 `\$` 和 `\text{}` 内的中文，减少误报
-5. **两轮编译**：第一轮生成 PDF，第二轮解析交叉引用和目录
+5. **两轮编译合并**：第一轮生成 PDF，第二轮解析交叉引用和目录，合并为一次 Docker 运行减少开销
 6. **翻译后预检**：合并前对每个 chunk 做花括号/美元符平衡检查
 7. **编译错误定位**：用 `-file-line-error` 获取精确行号，用 Python 脚本按行号修复
 8. **PowerShell 转义规则**：避免在 bash 命令中嵌入 Python 代码；始终写 `.py` 文件再执行
@@ -482,3 +482,4 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | `\underset` 内部中文在 `$` 内 | 将中文部分用 `\text{}` 包裹，确保在数学模式中合法 |
 | 翻译后行数变化 | 不依赖逐行对比，改为对比总数和关键结构；在合并后统一修复 |
 | chunk 重试 2 次仍不平衡 | 放弃重试，在合并后的完整文件上用 Python 脚本统一修复 |
+| 算法环境格式被修改 | 检查 `\begin{algorithm}...\end{algorithm}` 和 `\begin{algorithmic}...\end{algorithmic}` 是否完整；与原始源码对比修复 |
