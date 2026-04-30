@@ -21,8 +21,8 @@
 
 ### 快速开始
 
-```
-/arxiv-latex-translator 翻译arXiv：2401.12345
+```bash
+npx skills add RealityVF/skills
 ```
 
 ### 前置要求
@@ -31,6 +31,11 @@
 - **Python 3.6+**：用于运行拆分、合并、验证脚本
 - **curl**：用于下载 arXiv 源码
 
+### 示例
+
+```
+/arxiv-latex-translator 翻译arXiv：2401.12345
+```
 
 ## 目录结构
 
