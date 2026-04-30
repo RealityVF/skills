@@ -1,6 +1,6 @@
 ---
 name: arxiv-latex-translator
-description: Downloads arXiv papers, extracts LaTeX source, and translates the full text into another language (default: Chinese). Use when the user wants to translate an arXiv paper, read a paper in another language, or understand a specific arXiv article.
+description: "Downloads arXiv papers, extracts LaTeX source, and translates the full text into another language (default: Chinese). Use when the user wants to translate an arXiv paper, read a paper in another language, or understand a specific arXiv article."
 ---
 
 # arXiv LaTeX 翻译器
