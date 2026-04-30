@@ -136,9 +136,20 @@ python scripts\split_chunks.py
 10. 保持注释（% ...）不变
 11. 保持学术语气，保留专业术语（括号内附英文原文）
 12. 仅输出翻译后的 LaTeX——不要解释，不要用 markdown 代码块包裹
-13. ⚠️ 保持花括号 {} 的配对平衡——不要添加或删除任何 { 或 }
-14. ⚠️ 保持数学定界符 $ 和 $$ 的配对平衡——不要添加或删除任何 $ 或 $$
-15. ⚠️ 如果原文中 $...$ 跨越了换行，翻译后必须在同一行内保持 $...$ 完整
+
+⚠⚠⚠ 结构完整性要求（最高优先级）：
+13. **严格保持花括号 {} 配对平衡**——不要添加或删除任何 { 或 }
+    - 原文中 `{\bf x}` 必须保持为 `{\bf x}`，不要改为 `\bf x`
+    - 原文中 `{{B}}` 必须保持为 `{{B}}`，不要改为 `{B}`
+    - 原文中 `{{\bf{0}}}` 必须保持为 `{{\bf{0}}}`，不要简化
+14. **严格保持数学定界符 $ 和 $$ 配对平衡**——不要添加或删除任何 $ 或 $$
+15. 如果原文中 $...$ 跨越了换行，翻译后必须在同一行内保持 $...$ 完整
+16. **\underset、\stackrel 等命令中的中文文本**必须用 `\text{}` 包裹，例如：
+    - 正确：`\underset{\text{引理 \ref{lem}}}{=}`
+    - 错误：`\underset{\rm{引理 \ref{lem}}}{=}`
+17. **\bf 系列命令必须保持花括号**：`\bf x` 必须写成 `{\bf x}`，`\bf y` 必须写成 `{\bf y}`，
+    `\bf 0` 必须写成 `{\bf 0}`，`\bf a` 必须写成 `{\bf a}`，等等
+18. **逐行翻译策略**：尽量保持与原文相同的行结构，不要合并或拆分行
 
 按照以上规则翻译该块的内容。
 将翻译后的输出写入 <ARXIV_DIR>/chunks/chunk_NN_translated.tex
@@ -157,9 +168,11 @@ CHUNKS_DIR = "chunks"
 for f in sorted(glob.glob(f"{CHUNKS_DIR}/chunk_*_translated.tex")):
     with open(f, "r", encoding="utf-8") as fh:
         content = fh.read()
-    opens = content.count('{')
-    closes = content.count('}')
-    dollars = content.count('$')
+    # 排除转义美元符 \$ 后再计数
+    clean = content.replace('\\$', '')
+    opens = clean.count('{')
+    closes = clean.count('}')
+    dollars = clean.count('$')
     status = "OK" if opens == closes and dollars % 2 == 0 else "FAIL"
     print(f"{os.path.basename(f)}: {status} ({{={opens}, }}={closes}, $={dollars})")
 ```
@@ -217,13 +230,43 @@ print(f"输出: {OUTPUT_TEX} ({len(full_document)} 字符)")
 python scripts\merge_chunks.py
 ```
 
+### 步骤 7.5：合并后批量修复
+
+合并后、验证前，运行批量修复脚本处理已知的常见问题：
+
+```python
+# scripts/post_merge_fix.py
+import re
+
+TEX_FILE = "build/<main_name>_zh.tex"
+
+with open(TEX_FILE, "r", encoding="utf-8") as f:
+    content = f.read()
+
+# 1. 修复 \bf x -> {\bf x}（所有字母和数字）
+for letter in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789':
+    content = re.sub(rf'(?<!{{)\\bf {letter}(?!}})', rf'{{\\bf {letter}}}', content)
+
+# 2. 修复 \bf x) -> {\bf x}) 等带标点的情况
+for letter in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789':
+    content = re.sub(rf'(?<!{{)\\bf {letter}([,;)])', rf'{{\\bf {letter}}}\1', content)
+
+with open(TEX_FILE, "w", encoding="utf-8") as f:
+    f.write(content)
+
+print("批量修复完成")
+```
+
+```powershell
+python scripts\post_merge_fix.py
+```
+
 ### 步骤 8：验证输出
 
 #### 8.1 花括号/美元符平衡检查
 
 将检查脚本保存为 `scripts/check_balance.py` 并执行：
 
-```python
 import os
 
 TEX_FILE = "build/<main_name>_zh.tex"  # 例如 build/sis_zh.tex
@@ -231,7 +274,7 @@ TEX_FILE = "build/<main_name>_zh.tex"  # 例如 build/sis_zh.tex
 with open(TEX_FILE, "r", encoding="utf-8") as f:
     content = f.read()
 
-# Skip escaped \$ when counting dollars
+# 排除转义美元符 \$ 后再计数（\$ 不是数学定界符）
 clean = content.replace('\\$', '')
 opens = clean.count('{')
 closes = clean.count('}')
@@ -397,6 +440,12 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | 13 | **PowerShell 中 `$` 变量与 LaTeX `$` 冲突** | PowerShell 将 `$BUILD_DIR` 等变量展开 | 使用 `${BUILD_DIR}` 语法；Python 脚本中用 `chr(36)` 代替 `$` 字面量 |
 | 14 | **`mkdir -p` 在 PowerShell 中不支持多参数** | PowerShell 的 `mkdir` 行为不同 | 逐个创建目录 |
 | 15 | **验证脚本跨行 display math 状态丢失** | `$$` 可能跨行，导致后续行 math 状态错误 | validate.py 已修复：用 `in_display_math` 变量追踪跨行状态 |
+| 16 | **`check_braces.py` 误计 `\$`** | `\$` 是转义美元符而非数学定界符，被误计为 `$` 导致奇数误报 | 在计数前用 `content.replace('\\$', '')` 排除转义美元符 |
+| 17 | **翻译后行数变化导致逐行对比失效** | subagent 合并/拆分了行，行号无法一一对应 | 不依赖逐行对比，改为对比总花括号数和关键结构 |
+| 18 | **`\bf x` 缺少花括号** | subagent 输出 `\bf x` 而非 `{\bf x}`，每处少 1 个 `{`，累积导致严重不平衡 | 在 subagent 提示词中明确要求 `{\bf x}`；合并后用正则 `re.sub(r'(?<!{)\\bf ([a-zA-Z0-9])(?!})', r'{\\bf \1}', content)` 批量修复 |
+| 19 | **`{{B}}` 双花括号被简化** | 翻译后 `{{B}}` 变成 `{B}`，丢失 1 对花括号 | 提示词中强调双花括号结构必须保持；合并后对比原始 preamble 修复 |
+| 20 | **`\underset` 内部中文在 `$` 内** | `\underset{\rm{...}}` 中的中文被放入数学模式 | 提示词中明确要求 `\underset` 中文本用 `\text{}` 包裹或放在 `$` 外 |
+| 21 | **跨行 `$...$` 修复引入额外 `}`** | 手动合并跨行数学表达式时，原行的 `}` 残留产生不合并修复前先删除原行的残留 `}` |
 
 ### 关键最佳实践
 
@@ -409,6 +458,9 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 7. **编译错误定位**：用 `-file-line-error` 获取精确行号，用 Python 脚本按行号修复
 8. **PowerShell 转义规则**：避免在 bash 命令中嵌入 Python 代码；始终写 `.py` 文件再执行
 9. **与原始源码对比**：遇到括号不匹配时，先查原始源码确认正确结构再修复
+10. **合并后统一修复**：chunk 级别的花括号差异可能在合并后抵消，优先在合并后的完整文件上修复
+11. **`\bf` 系列命令批量修复**：合并后用正则批量修复所有 `\bf x` → `{\bf x}` 模式
+12. **重试仍不平衡时的策略**：若同一 chunk 重试 2 次仍不平衡，直接在合并后的文件上用 Python 脚本统一修复，避免无限重试
 
 ## 错误处理
 
@@ -426,3 +478,7 @@ Copy-Item -Force "${BUILD_DIR}\<main_name>_zh.pdf" "C:\Users\user\papers\arXiv_<
 | 图片/文件缺失 | 确保所有源文件在 `source/` 中 |
 | subagent 翻译失败 | 单独重试该 chunk，检查文件是否非空 |
 | 花括号/美元符不平衡 | 运行 check_balance.py 定位，与原始源码对比修复 |
+| `\bf x` 缺少花括号 | 用正则批量修复：`re.sub(r'(?<!{)\\bf ([a-zA-Z0-9])(?!})', r'{\\bf \1}', content)` |
+| `\underset` 内部中文在 `$` 内 | 将中文部分用 `\text{}` 包裹，确保在数学模式中合法 |
+| 翻译后行数变化 | 不依赖逐行对比，改为对比总数和关键结构；在合并后统一修复 |
+| chunk 重试 2 次仍不平衡 | 放弃重试，在合并后的完整文件上用 Python 脚本统一修复 |
